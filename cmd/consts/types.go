@@ -27,4 +27,6 @@ type DaData = struct {
 	CurrentStateNode string   `toml:"current_state_node"`
 	StateNodes       []string `toml:"state_nodes"`
 	GasPrice         string   `toml:"gas_price"`
+	CorePort         string   `toml:"core_port"`
+	CoreTLS          bool     `toml:"core_tls"`
 }

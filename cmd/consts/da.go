@@ -88,6 +88,8 @@ var DaNetworks = map[string]DaData{
 			"rpc-mocha.pops.one",
 		},
 		GasPrice: "0.02",
+		CorePort: "9090",
+		CoreTLS:  false,
 	},
 	string(CelestiaMainnet): {
 		Backend:          Celestia,
@@ -100,6 +102,8 @@ var DaNetworks = map[string]DaData{
 			"celestia.rpc.kjnodes.com",
 		},
 		GasPrice: "0.002",
+		CorePort: "9090",
+		CoreTLS:  false,
 	},
 	string(AvailTestnet): {
 		Backend:          Avail,

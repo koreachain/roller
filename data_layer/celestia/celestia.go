@@ -302,11 +302,15 @@ func (c *Celestia) GetStartDACmd() *exec.Cmd {
 	args := []string{
 		"light", "start",
 		"--core.ip", raCfg.DA.CurrentStateNode,
-		"--core.port", "9090",
+		"--core.port", raCfg.DA.CorePort,
 		"--node.store", filepath.Join(c.Root, consts.ConfigDirName.DALightNode),
 		// "--gateway", // removed in celestia v0.26.2+
 		// "--gateway.deprecated-endpoints",
 		"--p2p.network", string(raCfg.DA.ID),
+	}
+
+	if raCfg.DA.CoreTLS {
+		args = append(args, "--core.tls")
 	}
 
 	if c.metricsEndpoint != "" {
