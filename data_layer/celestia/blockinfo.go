@@ -1,107 +1,62 @@
 package celestia
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
-	"os/exec"
+	"strconv"
 	"strings"
+	"time"
 
-	"github.com/dymensionxyz/roller/cmd/consts"
-	"github.com/dymensionxyz/roller/utils/bash"
+	cometclient "github.com/cometbft/cometbft/rpc/client/http"
+
 	"github.com/dymensionxyz/roller/utils/roller"
 )
 
+const rpcQueryTimeout = 15 * time.Second
+
 // GetLatestBlock returns the latest DA (Data Availability) block information.
-// It executes the CelestiaApp command "q block --node" to retrieve the block data.
-// It then extracts the block height and block ID hash from the JSON response.
-// Returns the block height, block ID hash, and any error encountered during the process.
+// It queries the CometBFT RPC `block` endpoint for the latest committed block
+// and returns the block height and block ID hash.
 func GetLatestBlock(raCfg roller.RollappConfig) (string, string, error) {
-	cmd := exec.Command(
-		consts.Executables.CelestiaApp,
-		"q", "block", "--node", raCfg.DA.RpcUrl, "--chain-id", string(raCfg.DA.ID),
-	)
-
-	out, err := bash.ExecCommandWithStdout(cmd)
+	cometClient, err := cometclient.New(raCfg.DA.RpcUrl, "/websocket")
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("create celestia rpc client: %w", err)
 	}
 
-	var tx map[string]interface{}
-	err = json.Unmarshal(out.Bytes(), &tx)
+	ctx, cancel := context.WithTimeout(context.Background(), rpcQueryTimeout)
+	defer cancel()
+
+	res, err := cometClient.Block(ctx, nil)
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("query latest celestia block: %w", err)
 	}
 
-	// Access tx.Block.Header.Height
-	var height string
-	if block, ok := tx["block"].(map[string]interface{}); ok {
-		if header, ok := block["header"].(map[string]interface{}); ok {
-			if h, ok := header["height"].(string); ok {
-				height = h
-			}
-		}
-	}
-
-	// Access tx.BlockId.Hash
-	var blockIdHash string
-	if blockId, ok := tx["block_id"].(map[string]interface{}); ok {
-		if hash, ok := blockId["hash"].(string); ok {
-			blockIdHash = hash
-		}
-	}
-	err = json.Unmarshal(out.Bytes(), &tx)
-	if err != nil {
-		return "", "", err
-	}
-
-	return height, blockIdHash, nil
+	return strconv.FormatInt(res.Block.Header.Height, 10), res.BlockID.Hash.String(), nil
 }
 
 // GetBlockByHeight returns the DA (Data Availability) block information for the given height.
-// It executes the CelestiaApp command "q block <height> --node" to retrieve the block data,
-// where <height> is the input parameter.
-// It then extracts the block height and block ID hash from the JSON response.
-// Returns the block height, block ID hash, and any error encountered during the process.
+// It queries the CometBFT RPC `block` endpoint at the requested height
+// and returns the block height and block ID hash.
 func GetBlockByHeight(h string, raCfg roller.RollappConfig) (string, string, error) {
-	cmd := exec.Command(
-		consts.Executables.CelestiaApp,
-		"q", "block", h, "--node", raCfg.DA.RpcUrl, "--chain-id", string(raCfg.DA.ID),
-	)
-
-	out, err := bash.ExecCommandWithStdout(cmd)
+	height, err := strconv.ParseInt(strings.TrimSpace(h), 10, 64)
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("parse celestia block height %q: %w", h, err)
 	}
 
-	var tx map[string]interface{}
-	err = json.Unmarshal(out.Bytes(), &tx)
+	cometClient, err := cometclient.New(raCfg.DA.RpcUrl, "/websocket")
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("create celestia rpc client: %w", err)
 	}
 
-	// Access tx.Block.Header.Height
-	var height string
-	if block, ok := tx["block"].(map[string]interface{}); ok {
-		if header, ok := block["header"].(map[string]interface{}); ok {
-			if h, ok := header["height"].(string); ok {
-				height = h
-			}
-		}
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), rpcQueryTimeout)
+	defer cancel()
 
-	// Access tx.BlockId.Hash
-	var blockIdHash string
-	if blockId, ok := tx["block_id"].(map[string]interface{}); ok {
-		if hash, ok := blockId["hash"].(string); ok {
-			blockIdHash = hash
-		}
-	}
-	err = json.Unmarshal(out.Bytes(), &tx)
+	res, err := cometClient.Block(ctx, &height)
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("query celestia block %d: %w", height, err)
 	}
 
-	return height, blockIdHash, nil
+	return strconv.FormatInt(res.Block.Header.Height, 10), res.BlockID.Hash.String(), nil
 }
 
 // ExtractHeightfromDAPath function extracts the celestia height from DA path that's
