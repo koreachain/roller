@@ -1,6 +1,8 @@
 package rollapp
 
 import (
+	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,7 +11,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/cometbft/cometbft/rpc/client"
+	cometclient "github.com/cometbft/cometbft/rpc/client/http"
 	cosmossdktypes "github.com/cosmos/cosmos-sdk/types"
 	dymensiontypes "github.com/dymensionxyz/dymension/v3/x/rollapp/types"
 	"github.com/pterm/pterm"
@@ -381,42 +386,151 @@ func GetDrsVersionFromChain(rollappID string, hd consts.HubData) (string, error)
 		return "", err
 	}
 
-	params, err := getRollappParamsFromNode(rpc, rollappID)
+	drsVersion, err := getDrsVersionFromNode(rpc)
 	if err != nil {
 		return "", err
 	}
-	if params == nil {
-		return "", errors.New("rollapp params response is nil")
-	}
-	return strconv.Itoa(params.DrsVersion), nil
+
+	return strconv.Itoa(drsVersion), nil
 }
 
-type RollappDaemonParams struct {
-	Da           string                  `json:"da"`
-	DrsVersion   int                     `json:"drs_version"`
-	MinGasPrices cosmossdktypes.DecCoins `json:"min_gas_prices"`
-}
+const (
+	rollappParamsQueryPath = "/rollapp.params.types.Query/Params"
 
-func getRollappParamsFromNode(rpcEndpoint, chainID string) (*RollappDaemonParams, error) {
+	protoWireVarint  = 0
+	protoWireFixed64 = 1
+	protoWireBytes   = 2
+	protoWireFixed32 = 5
+)
+
+func getDrsVersionFromNode(rpcEndpoint string) (int, error) {
 	rpc := strings.TrimSpace(rpcEndpoint)
 	if rpc == "" {
 		rpc = consts.DefaultRollappRPC
 	}
-	args := []string{"q", "rollappparams", "params", "--node", rpc, "-o", "json"}
-	if chainID != "" {
-		args = append(args, "--chain-id", chainID)
+
+	cometClient, err := cometclient.New(rpc, "/websocket")
+	if err != nil {
+		return 0, fmt.Errorf("create rollapp rpc client: %w", err)
 	}
 
-	cmd := exec.Command(consts.Executables.RollappEVM, args...)
-	out, err := bash.ExecCommandWithStdout(cmd)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	res, err := cometClient.ABCIQueryWithOptions(
+		ctx,
+		rollappParamsQueryPath,
+		nil,
+		client.ABCIQueryOptions{},
+	)
 	if err != nil {
-		return nil, err
+		return 0, fmt.Errorf("query rollapp params: %w", err)
 	}
-	var resp RollappDaemonParams
-	if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
-		return nil, err
+	if res.Response.Code != 0 {
+		return 0, fmt.Errorf(
+			"query rollapp params failed with code %d: %s",
+			res.Response.Code,
+			res.Response.Log,
+		)
 	}
-	return &resp, nil
+
+	drsVersion, err := decodeDrsVersion(res.Response.Value)
+	if err != nil {
+		return 0, fmt.Errorf("decode rollapp params: %w", err)
+	}
+
+	return drsVersion, nil
+}
+
+// decodeDrsVersion decodes QueryParamsResponse{params=1} from the
+// rollappparams module and extracts Params.drs_version (field 2).
+// See dymension-rdk proto/rollappparams/{query,params}.proto.
+func decodeDrsVersion(value []byte) (int, error) {
+	var params []byte
+	for len(value) > 0 {
+		key, n := binary.Uvarint(value)
+		if n <= 0 {
+			return 0, errors.New("invalid protobuf key in query params response")
+		}
+		value = value[n:]
+
+		fieldNum := int(key >> 3)
+		wireType := int(key & 0x7)
+
+		payload, rest, err := consumeProtoValue(value, wireType)
+		if err != nil {
+			return 0, err
+		}
+		value = rest
+
+		if fieldNum == 1 && wireType == protoWireBytes {
+			params = payload
+		}
+	}
+	if params == nil {
+		return 0, errors.New("params field missing in query params response")
+	}
+
+	for len(params) > 0 {
+		key, n := binary.Uvarint(params)
+		if n <= 0 {
+			return 0, errors.New("invalid protobuf key in params")
+		}
+		params = params[n:]
+
+		fieldNum := int(key >> 3)
+		wireType := int(key & 0x7)
+
+		if fieldNum == 2 && wireType == protoWireVarint {
+			v, m := binary.Uvarint(params)
+			if m <= 0 {
+				return 0, errors.New("invalid drs_version varint")
+			}
+			return int(v), nil
+		}
+
+		_, rest, err := consumeProtoValue(params, wireType)
+		if err != nil {
+			return 0, err
+		}
+		params = rest
+	}
+
+	return 0, nil
+}
+
+func consumeProtoValue(b []byte, wireType int) ([]byte, []byte, error) {
+	switch wireType {
+	case protoWireVarint:
+		_, n := binary.Uvarint(b)
+		if n <= 0 {
+			return nil, nil, errors.New("invalid protobuf varint")
+		}
+		return b[:n], b[n:], nil
+	case protoWireFixed64:
+		if len(b) < 8 {
+			return nil, nil, errors.New("truncated protobuf fixed64")
+		}
+		return b[:8], b[8:], nil
+	case protoWireBytes:
+		length, n := binary.Uvarint(b)
+		if n <= 0 {
+			return nil, nil, errors.New("invalid protobuf bytes length")
+		}
+		b = b[n:]
+		if length > uint64(len(b)) {
+			return nil, nil, errors.New("truncated protobuf bytes")
+		}
+		size := int(length)
+		return b[:size], b[size:], nil
+	case protoWireFixed32:
+		if len(b) < 4 {
+			return nil, nil, errors.New("truncated protobuf fixed32")
+		}
+		return b[:4], b[4:], nil
+	default:
+		return nil, nil, fmt.Errorf("unsupported protobuf wire type %d", wireType)
+	}
 }
 
 func fetchRollappRpcFromChain(raID string, hd consts.HubData) (string, error) {
