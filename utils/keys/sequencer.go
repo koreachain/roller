@@ -9,6 +9,7 @@ import (
 
 	"github.com/dymensionxyz/roller/cmd/consts"
 	"github.com/dymensionxyz/roller/utils/config"
+	"github.com/dymensionxyz/roller/utils/filesystem"
 	"github.com/dymensionxyz/roller/utils/roller"
 )
 
@@ -36,12 +37,25 @@ func createSequencersKeys(rollerData roller.RollappConfig) ([]KeyInfo, error) {
 
 func CreateSequencerOsKeyringPswFile(home string) error {
 	raFp := filepath.Join(home, string(consts.OsKeyringPwdFileNames.RollApp))
+	exists, err := filesystem.DoesFileExist(raFp)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
 	return config.WritePasswordToFile(raFp)
 }
 
 func CreateDaOsKeyringPswFile(home string) error {
 	daFp := filepath.Join(home, string(consts.OsKeyringPwdFileNames.Da))
-
+	exists, err := filesystem.DoesFileExist(daFp)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
 	return config.WritePasswordToFile(daFp)
 }
 
