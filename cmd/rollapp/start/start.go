@@ -169,20 +169,12 @@ Consider using 'services' if you want to run a 'systemd'(unix) or 'launchd'(mac)
 
 					done <- err
 				}()
-				select {
-				case err := <-done:
-					if err != nil {
-						pterm.Error.Println("rollapp's process returned an error: ", err)
-						os.Exit(1)
-					}
-				case <-ctx.Done():
-					pterm.Error.Println("context cancelled, terminating command")
-					return
-				}
-
 			}
 
-			select {}
+			if err := <-done; err != nil {
+				pterm.Error.Println("rollapp's process returned an error: ", err)
+				os.Exit(1)
+			}
 		},
 	}
 	cmd.Flags().String("log-level", "debug", "pass the log level to the rollapp")

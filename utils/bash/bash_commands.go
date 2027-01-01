@@ -176,13 +176,16 @@ func ExecCmd(cmd *exec.Cmd, options ...CommandOption) error {
 }
 
 func ExecCmdFollow(
-	doneChan chan<- error,
+	_ chan<- error,
 	ctx context.Context,
 	cmd *exec.Cmd,
 	promptResponses map[string]string,
 ) error {
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
+	defer signal.Stop(sigChan)
+	stop := make(chan struct{})
+	defer close(stop)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -210,10 +213,12 @@ func ExecCmdFollow(
 				pterm.Info.Println("received signal: ", sig)
 				if cmd.Process != nil {
 					_ = cmd.Process.Signal(sig)
-					doneChan <- fmt.Errorf("received signal: %s", sig)
 				}
 			case <-ctx.Done():
 				_ = cmd.Process.Signal(syscall.SIGTERM)
+				return
+			case <-stop:
+				return
 			}
 		}
 	}()
@@ -251,28 +256,32 @@ func ExecCmdFollow(
 	}()
 
 	go func() {
-		<-ctx.Done()
-		if cmd.Process != nil {
-			pterm.Info.Println("killing process: ", cmd.Process.Pid)
-			err = cmd.Process.Kill()
-			if err != nil {
-				pterm.Error.Println("failed to kill process: ", err)
+		select {
+		case <-ctx.Done():
+			if cmd.Process != nil {
+				pterm.Info.Println("killing process: ", cmd.Process.Pid)
+				if err := cmd.Process.Kill(); err != nil {
+					pterm.Error.Println("failed to kill process: ", err)
+				}
 			}
+			_ = stdout.Close()
+			_ = stderr.Close()
+		case <-stop:
 		}
 	}()
+
+	wg.Wait()
+	close(errChan)
 
 	err = cmd.Wait()
 	if err != nil {
 		return err
 	}
 
-	wg.Wait()
-	close(errChan)
-
 	// Check for any scanning errors
-	for err := range errChan {
-		if err != nil {
-			return err
+	for scanErr := range errChan {
+		if scanErr != nil {
+			return scanErr
 		}
 	}
 

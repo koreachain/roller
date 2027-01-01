@@ -117,9 +117,6 @@ func Cmd() *cobra.Command {
 						pterm.Error.Println("da process returned an error: ", err)
 						os.Exit(1)
 					}
-				case <-ctx.Done():
-					pterm.Error.Println("context cancelled, terminating command")
-					return
 				}
 			} else {
 				ctx, cancel := context.WithCancel(cmd.Context())
@@ -142,12 +139,8 @@ func Cmd() *cobra.Command {
 						pterm.Error.Println("da process returned an error: ", err)
 						os.Exit(1)
 					}
-				case <-ctx.Done():
-					pterm.Error.Println("context cancelled, terminating command")
-					return
 				}
 			}
-			select {}
 		},
 	}
 
